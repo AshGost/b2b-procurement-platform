@@ -1,0 +1,543 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  BUYER
+  SUPPLIER
+  ADMIN
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+}
+
+enum CategoryStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum RfqStatus {
+  DRAFT
+  PUBLISHED
+  QUOTED
+  CLOSED
+  CANCELLED
+}
+
+enum SupplierVerificationStatus {
+  PENDING
+  VERIFIED
+  REJECTED
+}
+
+enum QuoteStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  COUNTERED
+}
+
+enum OrderStatus {
+  PLACED
+  CONFIRMED
+  IN_PRODUCTION
+  SHIPPED
+  DELIVERED
+  CANCELLED
+  RETURNED
+}
+
+enum PaymentMethod {
+  UPI
+  BANK_TRANSFER
+  CREDIT_CARD
+  ESCROW
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum ShipmentStatus {
+  PREPARING
+  SHIPPED
+  IN_TRANSIT
+  DELIVERED
+  RETURNED
+}
+
+model User {
+  user_id       Int        @id @default(autoincrement())
+  name          String
+  email         String     @unique
+  phone         String?
+  password_hash String
+  role          UserRole
+  status        UserStatus @default(ACTIVE)
+  created_at    DateTime   @default(now())
+  updated_at    DateTime   @updatedAt
+
+  buyer_profile     BuyerProfile?
+  supplier          Supplier?
+  rfqs              RfqRequirement[]
+  orders            Order[]
+  reviews           Review[]
+  sent_messages     Message[] @relation("SentMessages")
+  received_messages Message[] @relation("ReceivedMessages")
+  disputes      Dispute[]
+  notifications Notification[]
+
+  @@index([email])
+  @@index([status])
+  @@map("users")
+}
+
+model BuyerProfile {
+  profile_id     Int      @id @default(autoincrement())
+  user_id        Int      @unique
+  company_name   String
+  gst_number     String?
+  address        String?
+  city           String?
+  state          String?
+  pincode        String?
+  country        String   @default("India")
+  contact_person String?
+  created_at     DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@map("buyer_profiles")
+}
+
+model Category {
+  category_id        Int            @id @default(autoincrement())
+  name               String
+  parent_category_id Int?
+  description        String?
+  status             CategoryStatus @default(ACTIVE)
+
+  parent_category       Category?  @relation("CategoryHierarchy", fields: [parent_category_id], references: [category_id])
+  subcategories         Category[] @relation("CategoryHierarchy")
+  rfqs                  RfqRequirement[]
+  supplier_capabilities SupplierCapability[]
+
+  @@map("categories")
+}
+
+model RfqRequirement {
+  rfq_id                 Int       @id @default(autoincrement())
+  user_id                Int
+  title                  String
+  description            String
+  category_id            Int
+  quantity               Int
+  unit                   String
+  quality_spec           String?
+  delivery_location      String?
+  required_delivery_date DateTime?
+  attachments            Json?
+  status                 RfqStatus @default(DRAFT)
+  created_at             DateTime  @default(now())
+  updated_at             DateTime  @updatedAt
+
+  user     User      @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  category Category  @relation(fields: [category_id], references: [category_id], onDelete: Restrict)
+  items    RfqItem[]
+  quotes   Quote[]
+
+  @@index([user_id])
+  @@index([status])
+  @@map("rfq_requirements")
+}
+
+model RfqItem {
+  rfq_item_id      Int     @id @default(autoincrement())
+  rfq_id           Int
+  product_name     String
+  specifications   String?
+  quantity         Int
+  unit             String
+  additional_notes String?
+
+  rfq         RfqRequirement @relation(fields: [rfq_id], references: [rfq_id], onDelete: Cascade)
+  quote_items QuoteItem[]
+
+  @@index([rfq_id])
+  @@map("rfq_items")
+}
+
+model Supplier {
+  supplier_id         Int                        @id @default(autoincrement())
+  user_id             Int                        @unique
+  company_name        String
+  email               String                     @unique
+  phone               String?
+  gst_number          String?
+  address             String?
+  city                String?
+  state               String?
+  pincode             String?
+  country             String                     @default("India")
+  verification_status SupplierVerificationStatus @default(PENDING)
+  rating              Float                      @default(0)
+  created_at          DateTime                   @default(now())
+  updated_at          DateTime                   @updatedAt
+
+  user         User                 @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  capabilities SupplierCapability[]
+  quotes       Quote[]
+  orders       Order[]
+  reviews      Review[]
+
+  @@index([email])
+  @@index([verification_status])
+  @@map("suppliers")
+}
+
+model SupplierCapability {
+  capability_id     Int     @id @default(autoincrement())
+  supplier_id       Int
+  category_id       Int
+  machines          String?
+  certifications    String?
+  minimum_order_qty Int?
+  lead_time_days    Int?
+  description       String?
+
+  supplier Supplier @relation(fields: [supplier_id], references: [supplier_id], onDelete: Cascade)
+  category Category @relation(fields: [category_id], references: [category_id], onDelete: Cascade)
+
+  @@index([supplier_id])
+  @@index([category_id])
+  @@map("supplier_capabilities")
+}
+
+model Quote {
+  quote_id           Int         @id @default(autoincrement())
+  rfq_id             Int
+  supplier_id        Int
+  quote_number       String      @unique @default(uuid())
+  total_amount       Decimal     @db.Decimal(10, 2)
+  currency           String      @default("INR")
+  valid_until        DateTime?
+  payment_terms      String?
+  delivery_time_days Int?
+  remarks            String?
+  status             QuoteStatus @default(PENDING)
+  created_at         DateTime    @default(now())
+  updated_at         DateTime    @updatedAt
+
+  rfq      RfqRequirement @relation(fields: [rfq_id], references: [rfq_id], onDelete: Cascade)
+  supplier Supplier       @relation(fields: [supplier_id], references: [supplier_id], onDelete: Cascade)
+  items    QuoteItem[]
+  orders   Order[]
+
+  @@index([rfq_id])
+  @@index([supplier_id])
+  @@index([status])
+  @@map("quotes")
+}
+
+model QuoteItem {
+  quote_item_id Int     @id @default(autoincrement())
+  quote_id      Int
+  rfq_item_id   Int
+  quantity      Int
+  unit_price    Decimal @db.Decimal(10, 2)
+  total_price   Decimal @db.Decimal(10, 2)
+
+  quote    Quote   @relation(fields: [quote_id], references: [quote_id], onDelete: Cascade)
+  rfq_item RfqItem @relation(fields: [rfq_item_id], references: [rfq_item_id], onDelete: Cascade)
+
+  @@index([quote_id])
+  @@map("quote_items")
+}
+
+model Order {
+  order_id      Int         @id @default(autoincrement())
+  user_id       Int
+  supplier_id   Int
+  quote_id      Int?
+  order_number  String      @unique @default(uuid())
+  total_amount  Decimal     @db.Decimal(10, 2)
+  currency      String      @default("INR")
+  payment_terms String?
+  status        OrderStatus @default(PLACED)
+  created_at    DateTime    @default(now())
+  updated_at    DateTime    @updatedAt
+
+  buyer     User        @relation(fields: [user_id], references: [user_id], onDelete: Restrict)
+  supplier  Supplier    @relation(fields: [supplier_id], references: [supplier_id], onDelete: Restrict)
+  quote     Quote?      @relation(fields: [quote_id], references: [quote_id], onDelete: SetNull)
+  items     OrderItem[]
+  payments  Payment[]
+  shipments Shipment[]
+  reviews   Review[]
+  inspections   Inspection[]
+  disputes      Dispute[]
+  settlements   Settlement[]
+
+  @@index([user_id])
+  @@index([supplier_id])
+  @@index([status])
+  @@map("orders")
+}
+
+model OrderItem {
+  order_item_id Int     @id @default(autoincrement())
+  order_id      Int
+  product_name  String
+  quantity      Int
+  unit_price    Decimal @db.Decimal(10, 2)
+  total_price   Decimal @db.Decimal(10, 2)
+
+  order Order @relation(fields: [order_id], references: [order_id], onDelete: Cascade)
+  inspection_items InspectionItem[]
+  dispute_items    DisputeItem[]
+
+  @@index([order_id])
+  @@map("order_items")
+}
+
+model Payment {
+  payment_id     Int           @id @default(autoincrement())
+  order_id       Int
+  amount         Decimal       @db.Decimal(10, 2)
+  currency       String        @default("INR")
+  payment_method PaymentMethod
+  transaction_id String?       @unique
+  payment_date   DateTime?
+  status         PaymentStatus @default(PENDING)
+
+  order Order @relation(fields: [order_id], references: [order_id], onDelete: Cascade)
+
+  @@index([order_id])
+  @@index([status])
+  @@map("payments")
+}
+
+model Shipment {
+  shipment_id            Int            @id @default(autoincrement())
+  order_id               Int
+  tracking_number        String?
+  courier_name           String?
+  shipped_date           DateTime?
+  expected_delivery_date DateTime?
+  delivered_date         DateTime?
+  status                 ShipmentStatus @default(PREPARING)
+
+  order Order @relation(fields: [order_id], references: [order_id], onDelete: Cascade)
+
+  @@index([order_id])
+  @@index([status])
+  @@map("shipments")
+}
+
+model Review {
+  review_id   Int      @id @default(autoincrement())
+  user_id     Int
+  supplier_id Int
+  order_id    Int
+  rating      Int
+  review_text String?
+  created_at  DateTime @default(now())
+
+  user     User     @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+  supplier Supplier @relation(fields: [supplier_id], references: [supplier_id], onDelete: Cascade)
+  order    Order    @relation(fields: [order_id], references: [order_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([supplier_id])
+  @@index([order_id])
+  @@map("reviews")
+}
+
+model Message {
+  message_id          Int       @id @default(autoincrement())
+  sender_id           Int
+  receiver_id         Int
+  related_entity_type String?
+  related_entity_id   Int?
+  message             String    @db.Text
+  sent_at             DateTime  @default(now())
+  read_at             DateTime?
+
+  sender   User @relation("SentMessages", fields: [sender_id], references: [user_id], onDelete: Cascade)
+  receiver User @relation("ReceivedMessages", fields: [receiver_id], references: [user_id], onDelete: Cascade)
+
+  @@index([sender_id])
+  @@index([receiver_id])
+  @@map("messages")
+}
+
+enum InspectionStatus {
+  PENDING
+  COMPLETED
+  DISPUTED
+}
+
+enum DefectType {
+  UNIT
+  WEIGHT
+  LENGTH
+}
+
+enum DisputeSector {
+  CONSTRUCTION
+  TEXTILES
+  FURNITURE
+  METALS
+}
+
+enum DisputeStatus {
+  OPEN
+  RESOLVED
+  REJECTED
+}
+
+enum SettlementStatus {
+  PENDING
+  COMPLETED
+  CANCELLED
+}
+
+enum NotificationType {
+  RFQ_RECEIVED
+  QUOTE_RECEIVED
+  QUOTE_ACCEPTED
+  QUOTE_REJECTED
+  ORDER_PLACED
+  ORDER_STATUS_CHANGED
+  PAYMENT_RECEIVED
+  SHIPMENT_UPDATE
+  DISPUTE_RAISED
+  DISPUTE_RESOLVED
+  MESSAGE_RECEIVED
+}
+
+model Inspection {
+  inspection_id   Int              @id @default(autoincrement())
+  order_id        Int
+  inspector_notes String?          @db.Text
+  status          InspectionStatus @default(PENDING)
+  inspected_at    DateTime         @default(now())
+  created_at      DateTime         @default(now())
+
+  order Order            @relation(fields: [order_id], references: [order_id], onDelete: Cascade)
+  items InspectionItem[]
+  disputes Dispute[]
+
+  @@index([order_id])
+  @@map("inspections")
+}
+
+model InspectionItem {
+  inspection_item_id Int        @id @default(autoincrement())
+  inspection_id      Int
+  order_item_id      Int
+  ordered_qty        Decimal    @db.Decimal(10, 2)
+  received_qty       Decimal    @db.Decimal(10, 2)
+  defective_qty      Decimal    @db.Decimal(10, 2) @default(0)
+  defect_type        DefectType?
+  defect_description String?
+  is_defective       Boolean    @default(false)
+
+  inspection Inspection @relation(fields: [inspection_id], references: [inspection_id], onDelete: Cascade)
+  order_item OrderItem  @relation(fields: [order_item_id], references: [order_item_id], onDelete: Cascade)
+
+  @@index([inspection_id])
+  @@map("inspection_items")
+}
+
+model Dispute {
+  dispute_id    Int           @id @default(autoincrement())
+  order_id      Int
+  inspection_id Int
+  sector        DisputeSector
+  total_deduction Decimal     @db.Decimal(10, 2) @default(0)
+  status        DisputeStatus @default(OPEN)
+  raised_by     Int
+  resolved_at   DateTime?
+  created_at    DateTime      @default(now())
+  updated_at    DateTime      @updatedAt
+
+  order      Order      @relation(fields: [order_id], references: [order_id], onDelete: Cascade)
+  inspection Inspection @relation(fields: [inspection_id], references: [inspection_id], onDelete: Cascade)
+  raiser     User       @relation(fields: [raised_by], references: [user_id], onDelete: Cascade)
+  items      DisputeItem[]
+  settlement Settlement?
+
+  @@index([order_id])
+  @@index([raised_by])
+  @@map("disputes")
+}
+
+model DisputeItem {
+  dispute_item_id  Int        @id @default(autoincrement())
+  dispute_id       Int
+  order_item_id    Int
+  defect_type      DefectType
+  ordered_qty      Decimal    @db.Decimal(10, 2)
+  received_qty     Decimal    @db.Decimal(10, 2)
+  defective_qty    Decimal    @db.Decimal(10, 2)
+  unit_price       Decimal    @db.Decimal(10, 2)
+  deduction_amount Decimal    @db.Decimal(10, 2)
+
+  dispute    Dispute   @relation(fields: [dispute_id], references: [dispute_id], onDelete: Cascade)
+  order_item OrderItem @relation(fields: [order_item_id], references: [order_item_id], onDelete: Cascade)
+
+  @@index([dispute_id])
+  @@map("dispute_items")
+}
+
+model Settlement {
+  settlement_id    Int              @id @default(autoincrement())
+  dispute_id       Int              @unique
+  order_id         Int
+  original_amount  Decimal          @db.Decimal(10, 2)
+  deduction_amount Decimal          @db.Decimal(10, 2)
+  final_amount     Decimal          @db.Decimal(10, 2)
+  status           SettlementStatus @default(PENDING)
+  settled_at       DateTime?
+  created_at       DateTime         @default(now())
+
+  dispute Dispute @relation(fields: [dispute_id], references: [dispute_id], onDelete: Cascade)
+  order   Order   @relation(fields: [order_id], references: [order_id], onDelete: Cascade)
+
+  @@index([order_id])
+  @@map("settlements")
+}
+
+model Notification {
+  notification_id Int              @id @default(autoincrement())
+  user_id         Int
+  type            NotificationType
+  title           String
+  message         String
+  related_entity_type String?
+  related_entity_id   Int?
+  is_read         Boolean          @default(false)
+  created_at      DateTime         @default(now())
+
+  user User @relation(fields: [user_id], references: [user_id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([is_read])
+  @@map("notifications")
+}
